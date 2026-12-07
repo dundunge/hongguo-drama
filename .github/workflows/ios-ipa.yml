@@ -65,7 +65,8 @@ jobs:
         run: |
           xcodebuild -version
           xcodebuild -project ios/HongguoIPad.xcodeproj -scheme HongguoIPad -configuration Release \
-            -sdk iphoneos -destination 'generic/platform=iOS' -arch arm64 -derivedDataPath ios/build/DerivedData \
+            -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath ios/build/DerivedData \
+            ARCHS=arm64 ONLY_ACTIVE_ARCH=NO \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build
       - name: Ad-hoc sign and package
         run: |
