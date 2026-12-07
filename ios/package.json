@@ -1,0 +1,15 @@
+{
+  "name": "hongguo-ipad",
+  "private": true,
+  "version": "8.5.0",
+  "buildVersion": "8.5.1",
+  "license": "GPL-3.0-only",
+  "description": "红果短剧 iPad 版共享 Web 层（iPadOS 16+ WKWebView）",
+  "scripts": {
+    "bundle": "node bundle.cjs",
+    "test": "node bundle.cjs && node --test tests/*.test.cjs"
+  },
+  "dependencies": {
+    "buffer": "6.0.3"
+  }
+}

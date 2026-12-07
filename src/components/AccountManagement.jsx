@@ -17,6 +17,7 @@ export default function AccountManagement({ active = true }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [status, setStatus] = useState('');
+  const [storageWarning, setStorageWarning] = useState('');
   const request = useRef(0);
   const historyRequest = useRef(0);
   const favoritesRequest = useRef(0);
@@ -64,6 +65,7 @@ export default function AccountManagement({ active = true }) {
       if (version !== request.current) return;
       if (!result?.success) throw new Error(result?.error || '账号状态读取失败');
       setAccount(result.account || null);
+      setStorageWarning(result.storageWarning || '');
       setError(result.error || '');
       setLoading(false);
       if (result.signedIn) {
@@ -95,7 +97,8 @@ export default function AccountManagement({ active = true }) {
         if (result.status === 'signed-in') {
           generation.current++;
           setBusy(false); setQr(null); setAccount(result.account || null);
-          setStatus(result.storageWarning || '登录成功');
+          setStorageWarning(result.storageWarning || '');
+          setStatus('登录成功');
           loadHistory();
           loadFavorites();
           return;
@@ -150,6 +153,7 @@ export default function AccountManagement({ active = true }) {
       historyRequest.current++;
       favoritesRequest.current++;
       setAccount(null); setRows([]); setFavorites([]); setQuery(''); setFavoriteQuery('');
+      setStorageWarning('');
       setStatus('已退出红果账号，本机记录不受影响。');
     } catch (failure) { setError(failure.message || '退出账号失败，请重试'); }
     finally { setBusy(false); }
@@ -181,6 +185,7 @@ export default function AccountManagement({ active = true }) {
   }, [active]);
   useEffect(() => window.electronAPI.onAccountUpdated?.(result => {
     if (!active) return;
+    if (typeof result?.storageWarning === 'string') setStorageWarning(result.signedIn === false ? '' : result.storageWarning);
     if (result?.error) setError(result.error);
     else load();
   }), [active]);
@@ -198,6 +203,7 @@ export default function AccountManagement({ active = true }) {
     </div>
     {!account && <div><button className="btn btn-outline" disabled={busy} onClick={async () => { try { const result = await window.electronAPI.openAccountWebLogin(); if (!result?.success) throw new Error(result?.error || '打开官网登录失败'); } catch(e) { setError(e.message); } }}>{t("使用官网登录")}</button><p>{t("手机提示二维码无效时，可打开官网并使用官网当前提供的登录方式。")}</p></div>}
     <section className="account-card" aria-label={t("红果账号状态")}>
+      {storageWarning && <div className="history-error" role="alert"><span>{t(storageWarning)}</span></div>}
       {account ? <>
         <div className="account-identity">
           <span className="account-avatar"><User size={24} /></span>

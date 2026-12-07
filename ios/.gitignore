@@ -1,0 +1,12 @@
+# 构建产物与依赖：由 `node ios/bundle.cjs` 与 `npm --prefix ios ci` 重新生成。
+node_modules/
+build/
+*.xcodeproj/
+*.xcworkspace/
+xcuserdata/
+DerivedData/
+*.ipa
+*.dSYM/
+*.dSYM.zip
+*.xcarchive/
+.private/

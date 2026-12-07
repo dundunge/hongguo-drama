@@ -776,7 +776,7 @@ async function fetchAppPlayUrlFresh(vid, options) {
             return parsed;
         } catch (error) {
             const duration = Number(model.video_duration);
-            const codecFallback = ['NO_COMPATIBLE_SOURCE', 'QUALITY_UNAVAILABLE'].includes(error.code);
+            const codecFallback = ['NO_COMPATIBLE_SOURCE', 'QUALITY_UNAVAILABLE', 'UNSUPPORTED_CODEC'].includes(error.code);
             if ((error.incompleteEncryptionMetadata ? !error.minimumPixels : !codecFallback)
                 || typeof model.video_id !== 'string' || !model.video_id.trim()
                 || !Number.isFinite(duration) || duration <= 0 || !model.fallback_api) throw error;
@@ -805,7 +805,7 @@ async function fetchAppPlayUrlFresh(vid, options) {
                     return parsed;
                 } catch (fallbackError) {
                     throwIfAborted(signal);
-                    lastError = fallbackError;
+                    if (lastError.code !== 'UNSUPPORTED_CODEC') lastError = fallbackError;
                 }
             }
             throw lastError;
@@ -839,7 +839,7 @@ function parseAppPlayModel(info, vid, options, inline, requireEncryptionMetadata
     const requestedQuality = normalizeDownloadQuality(options.quality);
     const allowLowerQuality = options.allowLowerQuality === true && requestedQuality !== 'auto';
     if (!info) throw Object.assign(new Error('App 接口未返回本集片源模型'), { code: 'MISSING_MODEL' });
-    const compatibleRows = Object.values(info?.video_list || {}).filter(item => item && (item.main_url || item.backup_url || Array.isArray(item.backup_url_list))).map(item => {
+    const offeredRows = Object.values(info?.video_list || {}).filter(item => item && (item.main_url || item.backup_url || Array.isArray(item.backup_url_list))).map(item => {
         const codec = str(item.codec_type || item.video_meta?.codec_type).toLowerCase();
         const codecRank = ['h264', 'avc', 'avc1'].includes(codec) ? 0 : ['hevc', 'h265', 'hvc1', 'hev1', 'bytevc1'].includes(codec) ? 1 : codec === 'bytevc2' ? 2 : 3;
         const quality = str(item.quality_desc || item.definition || item.video_meta?.definition || item.height || item.vheight);
@@ -848,7 +848,9 @@ function parseAppPlayModel(info, vid, options, inline, requireEncryptionMetadata
             .map(pair => pair.map(Number)).find(pair => pair.every(value => Number.isFinite(value) && value > 0)) || [0, 0];
         const pixels = width && height ? Math.min(width, height) : Number(quality.match(/\d+/)?.[0] || 0);
         return { item, codec, codecRank, quality, pixels, width, height };
-    }).filter(row => row.codecRank < 3 && (!minimumPixels || Math.min(row.width, row.height) >= minimumPixels)
+    });
+    const compatibleRows = offeredRows.filter(row => row.codecRank < 3 && (!minimumPixels || Math.min(row.width, row.height) >= minimumPixels)
+        && (!options.isPlayableCodec || options.isPlayableCodec(row.codec))
         && (row.codecRank !== 2 || (row.width > 0 && row.height > 0 && typeof info.video_id === 'string'
             && info.video_id.trim() && Number.isFinite(Number(info.video_duration)) && Number(info.video_duration) > 0)));
     const rows = compatibleRows.filter(row => allowLowerQuality || meetsDownloadQuality(row, requestedQuality)).sort((a, b) => {
@@ -860,6 +862,9 @@ function parseAppPlayModel(info, vid, options, inline, requireEncryptionMetadata
         return (aMeets ? aPixels - bPixels : bPixels - aPixels) || a.codecRank - b.codecRank;
     });
     if (!rows.length) {
+        if (options.isPlayableCodec && offeredRows.some(row => row.codec === 'bytevc2')) {
+            throw Object.assign(new Error('本集未找到 iPad 兼容片源，候选包含 ByteVC2'), { code: 'UNSUPPORTED_CODEC' });
+        }
         const strictQuality = compatibleRows.length > 0 && requestedQuality !== 'auto' && !allowLowerQuality;
         throw Object.assign(new Error(strictQuality
             ? `本集暂无尺寸可确认且满足 ${requestedQuality} 的 H.264/HEVC 片源，未降级`

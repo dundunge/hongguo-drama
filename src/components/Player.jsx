@@ -58,7 +58,9 @@ const prefetchKey = (seriesId, vid, quality) => JSON.stringify([String(seriesId 
  */
 function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, active = true, portrait = false, actionsHidden = false, episodesOpen = false, setEpisodesOpen }) {
   useLanguage();
-  const mobile = window.electronAPI.platform === 'android';
+  const platform = window.electronAPI?.platform;
+  const ios = platform === 'ios';
+  const mobile = platform === 'android' || ios;
   const enhancement = useVideoEnhancement();
   const [shortcuts, setShortcuts] = useState(readShortcuts);
   const [showDanmakuControls, setShowDanmakuControls] = useState(false);
@@ -92,6 +94,7 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, active
   const [detailError, setDetailError] = useState('');
   const [currentIndex, setCurrentIndex] = useState(1);
   const [nativePictureInPicture, setNativePictureInPicture] = useState(false);
+  const pictureInPictureMode = useRef('native');
   useEffect(() => window.electronAPI.onNativePictureInPicture?.(enabled => {
     setNativePictureInPicture(enabled); onFloatingChange?.(enabled);
   }), [onFloatingChange]);
@@ -568,6 +571,7 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, active
     if (!active) {
       window.electronAPI.getSettings().then((s) => {
         if (!cancelled && s) {
+          if (ios) pictureInPictureMode.current = s.picture_in_picture_mode === 'custom' ? 'custom' : 'native';
           setAutoDelete(s.auto_delete_watched === true);
           setCacheNext(s.cache_next_episode !== false);
           setAutoCompat(s.compat_mode !== false); // 默认开启
@@ -587,6 +591,7 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, active
     const sync = (event) => {
       const s = event?.detail;
       if (!s) return;
+      if (ios && s.picture_in_picture_mode) pictureInPictureMode.current = s.picture_in_picture_mode;
       setAutoDelete(s.auto_delete_watched === true);
       setCacheNext(s.cache_next_episode !== false);
       setAutoCompat(s.compat_mode !== false);
@@ -594,7 +599,7 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, active
     };
     window.addEventListener('hongguo-playback-settings', sync);
     return () => window.removeEventListener('hongguo-playback-settings', sync);
-  }, []);
+  }, [ios]);
 
   useEffect(() => {
     if (!active) return;
@@ -603,6 +608,7 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, active
     setQualityLoading(true);
     window.electronAPI.getSettings().then((settings) => {
       if (!cancelled) {
+        if (ios) pictureInPictureMode.current = settings?.picture_in_picture_mode === 'custom' ? 'custom' : 'native';
         setDownloadQuality(['1080p', '720p'].includes(settings?.download_quality) ? settings.download_quality : 'auto');
         setShowDanmakuControls(settings?.show_danmaku_controls !== false);
         setAutoDelete(settings?.auto_delete_watched === true);
@@ -618,7 +624,7 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, active
       if (!cancelled) showToast('默认下载清晰度读取失败，请确认清晰度后再下载');
     }).finally(() => { if (!cancelled) setQualityLoading(false); });
     return () => { cancelled = true; };
-  }, [active]);
+  }, [active, ios]);
 
   useEffect(() => {
     if (!cacheNext) releasePrefetch();
@@ -847,7 +853,7 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, active
   useEffect(() => {
     const v = videoRef.current;
     if (!v) return;
-    v.volume = volumeRef.current;
+    if (!ios) v.volume = volumeRef.current;
     v.muted = mutedRef.current;
     if (loading || !canPlay) return;
     const previous = lastLoadRef.current;
@@ -856,7 +862,7 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, active
     // 相同地址的显式重试不会触发 src 变更，用原生 load 重置媒体即可。
     if (previous?.source === videoSrc && previous.version !== playbackVersion) { v.src = videoSrc; v.load(); }
     v.playbackRate = playbackRateRef.current;
-  }, [loading, canPlay, videoSrc, playbackVersion, softwareDecode]);
+  }, [loading, canPlay, videoSrc, playbackVersion, softwareDecode, ios]);
 
   useEffect(() => {
     const video = videoRef.current;
@@ -1410,7 +1416,8 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, active
   useEffect(() => {
     const video = videoRef.current;
     const sync = () => {
-      const native = window.electronAPI.nativePictureInPicture === true || !!video && document.pictureInPictureElement === video;
+      const native = window.electronAPI.nativePictureInPicture === true || !!video && (document.pictureInPictureElement === video
+        || video.webkitPresentationMode === 'picture-in-picture');
       setNativePictureInPicture(native);
       onFloatingChange?.(native || floatingPlayer.floating);
     };
@@ -1418,9 +1425,11 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, active
     if (!video) return;
     video.addEventListener('enterpictureinpicture', sync);
     video.addEventListener('leavepictureinpicture', sync);
+    video.addEventListener('webkitpresentationmodechanged', sync);
     return () => {
       video.removeEventListener('enterpictureinpicture', sync);
       video.removeEventListener('leavepictureinpicture', sync);
+      video.removeEventListener('webkitpresentationmodechanged', sync);
     };
   }, [loading, videoSrc, floatingPlayer.floating, onFloatingChange, softwareDecode]);
 
@@ -1459,7 +1468,7 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, active
 
   const restoreFullscreenScroll = useCallback(() => {
     const saved = fullscreenScrollRef.current;
-    if (!saved || document.fullscreenElement) return;
+    if (!saved || document.fullscreenElement || document.webkitFullscreenElement) return;
     saved.element.scrollTop = saved.top;
     fullscreenScrollRef.current = null;
   }, []);
@@ -1479,26 +1488,42 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, active
   useEffect(() => {
     let frame = 0;
     const restore = () => {
-      if (!document.fullscreenElement) frame = requestAnimationFrame(restoreFullscreenScroll);
+      if (!document.fullscreenElement && !document.webkitFullscreenElement) frame = requestAnimationFrame(restoreFullscreenScroll);
     };
     document.addEventListener('fullscreenchange', restore);
-    return () => { cancelAnimationFrame(frame); document.removeEventListener('fullscreenchange', restore); };
+    document.addEventListener('webkitfullscreenchange', restore);
+    return () => {
+      cancelAnimationFrame(frame);
+      document.removeEventListener('fullscreenchange', restore);
+      document.removeEventListener('webkitfullscreenchange', restore);
+    };
   }, [restoreFullscreenScroll]);
 
   const toggleFullscreen = useCallback(async () => {
     if (document.querySelector('.stealth-mode')) { showToast('请先退出小窗模式'); return; }
     try {
-      const stageDocument = stageRef.current?.ownerDocument || document;
-      if (windowFill || portrait && !floatingPlayer.floating && window.electronAPI.platform !== 'android') { changeWindowFill(!windowFill); return; }
-      if (stageDocument.fullscreenElement === stageRef.current) await stageDocument.exitFullscreen();
-      else {
-        const element = stageRef.current?.closest('.main-content');
+      const stage = stageRef.current;
+      const stageDocument = stage?.ownerDocument || document;
+      const video = videoRef.current;
+      if (windowFill || portrait && !floatingPlayer.floating && !mobile) { changeWindowFill(!windowFill); return; }
+      if (stage && (stageDocument.fullscreenElement || stageDocument.webkitFullscreenElement) === stage) {
+        const exit = stageDocument.fullscreenElement ? stageDocument.exitFullscreen : stageDocument.webkitExitFullscreen;
+        await exit.call(stageDocument);
+      } else if (ios && video?.webkitDisplayingFullscreen) {
+        video.webkitExitFullscreen?.();
+      } else {
+        const request = typeof stage?.requestFullscreen === 'function' ? stage.requestFullscreen : stage?.webkitRequestFullscreen;
+        if (typeof request !== 'function') {
+          if (ios) video?.webkitEnterFullscreen?.();
+          return;
+        }
+        const element = stage.closest('.main-content');
         // Fullscreen takes the player out of flow and can clamp the page's scrollTop to zero.
         if (element && !fullscreenScrollRef.current) fullscreenScrollRef.current = { element, top: element.scrollTop };
-        await stageRef.current?.requestFullscreen();
+        await request.call(stage);
       }
     } catch { restoreFullscreenScroll(); showToast('无法进入或退出全屏，请重试'); }
-  }, [portrait, windowFill, floatingPlayer.floating, showToast, restoreFullscreenScroll, changeWindowFill]);
+  }, [portrait, windowFill, floatingPlayer.floating, mobile, ios, showToast, restoreFullscreenScroll, changeWindowFill]);
 
   useEffect(() => () => {
     clearTimeout(videoClickTimer.current);
@@ -2013,6 +2038,7 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, active
           <VideoElement
             {...(softwareDecode ? { videoRef, onBeforeDestroy: () => persistPosition(true) } : { ref: videoRef })}
             crossOrigin="anonymous"
+            playsInline
             src={videoSrc || undefined}
             className="player-video"
             aria-busy={!canPlay || mediaBuffering}
@@ -2099,15 +2125,26 @@ function Player({ target, onNavigate, onSeriesSelected, onFloatingChange, active
             return;
           }
           if (floatingPlayer.floating) { floatingPlayer.toggle(); return; }
-          if (document.pictureInPictureElement === video) { await document.exitPictureInPicture(); return; }
-          const settings = await window.electronAPI.getSettings();
-          if (settings?.picture_in_picture_mode === 'native') {
-            if (!document.pictureInPictureEnabled || !video?.requestPictureInPicture) throw new Error('当前系统不支持原生画中画');
-            await video.requestPictureInPicture();
+          if (ios && (pictureInPictureMode.current === 'native' || video?.webkitPresentationMode === 'picture-in-picture')) {
+            if (typeof video?.webkitSetPresentationMode !== 'function'
+                || video.webkitSupportsPresentationMode?.('picture-in-picture') === false) throw new Error('当前系统不支持原生画中画');
+            video.webkitSetPresentationMode(video.webkitPresentationMode === 'picture-in-picture' ? 'inline' : 'picture-in-picture');
             return;
+          }
+          if (document.pictureInPictureElement === video) { await document.exitPictureInPicture(); return; }
+          if (!ios && video?.webkitPresentationMode === 'picture-in-picture') { video.webkitSetPresentationMode('inline'); return; }
+          const settings = ios ? null : await window.electronAPI.getSettings();
+          if (settings?.picture_in_picture_mode === 'native') {
+            if (document.pictureInPictureEnabled && video?.requestPictureInPicture) { await video.requestPictureInPicture(); return; }
+            if (video?.webkitSupportsPresentationMode?.('picture-in-picture') && typeof video.webkitSetPresentationMode === 'function') {
+              video.webkitSetPresentationMode('picture-in-picture');
+              return;
+            }
+            throw new Error('当前系统不支持原生画中画');
           }
           const owner = stageRef.current?.ownerDocument || document;
           if (owner.fullscreenElement) await owner.exitFullscreen();
+          else if (ios && owner.webkitFullscreenElement) await owner.webkitExitFullscreen();
           floatingPlayer.toggle();
         }} onOpenSettings={onNavigate ? () => onNavigate('settings') : undefined} danmaku={showDanmakuControls ? danmaku : null} enhancement={enhancement} continuing={autoAdvancing && !playbackError && !decodeFailed} autoContinue={autoNext && !!findNext(currentIndex)} shortcuts={shortcuts} onToggleFullscreen={toggleFullscreen} portrait={portrait} windowFill={windowFill} onWindowFill={changeWindowFill} videoRef={videoRef} stageRef={stageRef} source={mediaSource} available={canPlay}
           seriesTitle={detail?.series_title} episodes={episodes} currentIndex={currentIndex} onEpisodeChange={goToEpisode}

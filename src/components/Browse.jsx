@@ -50,7 +50,7 @@ function writePersistedPage(key, page) {
  */
 function Browse({ onNavigate, active = true }) {
   useLanguage();
-  const mobile = window.electronAPI.platform === 'android';
+  const mobile = window.electronAPI?.platform === 'android' || window.electronAPI?.platform === 'ios';
   const FilterContainer = mobile ? 'details' : 'div';
   const [selectingDownloads, setSelectingDownloads] = useState(false);
   const [source, setSource] = useState('hongguo');

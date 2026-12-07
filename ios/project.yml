@@ -1,0 +1,75 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# 红果短剧 iPad 版 XcodeGen 工程定义：在 ios/ 目录执行 `xcodegen generate` 生成 HongguoIPad.xcodeproj（已 gitignore）。
+# 生成前须先准备构建产物：
+#   node ios/bundle.cjs                     → ios/build/web-assets/
+#   bash ios/scripts/generate-appicon.sh    → ios/build/Assets.xcassets/
+name: HongguoIPad
+options:
+  bundleIdPrefix: io.github.hongguo
+  deploymentTarget:
+    iOS: "16.0"
+  developmentLanguage: zh-Hans
+  createIntermediateGroups: true
+  generateEmptyDirectories: false
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    IPHONEOS_DEPLOYMENT_TARGET: "16.0"
+targets:
+  HongguoIPad:
+    type: application
+    platform: iOS
+    deploymentTarget: "16.0"
+    sources:
+      - path: App
+        excludes:
+          - Info.plist
+          - HongguoIPad.entitlements
+      # 文件夹引用：打进 .app/web-assets/ 并保留目录结构（含 licenses/）。
+      - path: build/web-assets
+        type: folder
+        buildPhase: resources
+      - path: build/Assets.xcassets
+        buildPhase: resources
+    dependencies:
+      - sdk: libz.tbd
+      - sdk: UIKit.framework
+      - sdk: WebKit.framework
+      - sdk: AVFoundation.framework
+      - sdk: Network.framework
+      - sdk: CryptoKit.framework
+      - sdk: Security.framework
+    settings:
+      base:
+        PRODUCT_NAME: HongguoIPad
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.hongguo.ipad
+        MARKETING_VERSION: "8.5.0"
+        CURRENT_PROJECT_VERSION: "8.5.1"
+        INFOPLIST_FILE: App/Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+        CODE_SIGN_ENTITLEMENTS: App/HongguoIPad.entitlements
+        CODE_SIGN_STYLE: Manual
+        CODE_SIGN_IDENTITY: ""
+        CODE_SIGNING_ALLOWED: NO
+        CODE_SIGNING_REQUIRED: NO
+        DEVELOPMENT_TEAM: ""
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SWIFT_VERSION: "5.0"
+        SWIFT_STRICT_CONCURRENCY: minimal
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        SUPPORTS_MACCATALYST: NO
+        SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: NO
+        SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD: NO
+        ENABLE_BITCODE: NO
+        ENABLE_USER_SCRIPT_SANDBOXING: YES
+        DEAD_CODE_STRIPPING: YES
+        LD_RUNPATH_SEARCH_PATHS: "$(inherited) @executable_path/Frameworks"
+schemes:
+  HongguoIPad:
+    build:
+      targets:
+        HongguoIPad: all
+    run:
+      config: Debug
+    archive:
+      config: Release

@@ -62,6 +62,7 @@ function playerApi(overrides = {}) {
 
 function mountPlayer(props, { api, softwareDecode = false, shortcuts } = {}) {
   let cursor = 0, tree;
+  const pendingEffects = [];
   const stateSlots = [];
   const effectSlots = [];
   const callbackSlots = [];
@@ -91,9 +92,11 @@ function mountPlayer(props, { api, softwareDecode = false, shortcuts } = {}) {
     useEffect(effect, deps) {
       const at = cursor++, previous = effectSlots[at];
       if (!previous || (deps || []).some((value, index) => value !== previous.deps[index])) {
-        previous?.cleanup?.();
         effectSlots[at] = { deps: deps || [], cleanup: undefined };
-        effectSlots[at].cleanup = effect();
+        pendingEffects.push(() => {
+          previous?.cleanup?.();
+          effectSlots[at].cleanup = effect();
+        });
       }
     },
   };
@@ -175,6 +178,7 @@ function mountPlayer(props, { api, softwareDecode = false, shortcuts } = {}) {
     const software = findAll(node => node.type === 'SoftwareVideo')[0];
     if (video?.props.ref) video.props.ref.current = video.props.ref.current || makeVideo();
     if (software?.props.videoRef) software.props.videoRef.current = software.props.videoRef.current || makeVideo();
+    pendingEffects.splice(0).forEach(run => run());
   };
   const unmount = () => {
     for (const slot of effectSlots) {
@@ -327,6 +331,69 @@ function mountSettings() {
 const autoDeleteButton = page => page.find(node => node.type === 'button'
   && node.children?.some(child => child?.type === 'Trash2'));
 const playerControls = page => page.find(node => node.type === 'PlayerControls');
+
+test('iPad native PiP uses the click synchronously and presentation events update the controls', async () => {
+  let settingsReads = 0;
+  const page = mountPlayer({ active: true, target: { seriesId: 's1', vidIndex: 1 } }, { api: playerApi({
+    platform: 'ios', enterNativePictureInPicture: undefined,
+    getSettings: async () => { settingsReads++; return { picture_in_picture_mode: 'custom' }; },
+    openLocalPlayback: async () => ({ success: true, url: 'http://127.0.0.1:5000/media/test' }),
+  }) });
+  try {
+    await tick(); await tick();
+    page.render();
+    const video = page.video().props.ref.current;
+    const modes = [];
+    video.webkitPresentationMode = 'inline';
+    video.webkitSetPresentationMode = mode => {
+      modes.push(mode);
+      video.webkitPresentationMode = mode;
+      video.dispatchEvent(new Event('webkitpresentationmodechanged'));
+    };
+    const before = settingsReads;
+    await playerControls(page).props.onToggleFloating();
+    assert.deepEqual(modes, [], 'loaded custom mode does not open native PiP');
+    page.window.dispatchEvent(new CustomEvent('hongguo-playback-settings', { detail: { picture_in_picture_mode: 'native' } }));
+    const enter = playerControls(page).props.onToggleFloating();
+    assert.deepEqual(modes, ['picture-in-picture']);
+    await enter;
+    page.render();
+    assert.equal(playerControls(page).props.floating, true);
+    const exit = playerControls(page).props.onToggleFloating();
+    assert.deepEqual(modes, ['picture-in-picture', 'inline']);
+    assert.equal(settingsReads, before);
+    await exit;
+    page.render();
+    assert.equal(playerControls(page).props.floating, false);
+  } finally { page.unmount(); }
+});
+
+test('iPad fullscreen calls the selected API in the click and never retries video after an asynchronous rejection', async () => {
+  const page = mountPlayer({ active: true, target: { seriesId: 's1', vidIndex: 1 } }, { api: playerApi({
+    platform: 'ios', openLocalPlayback: async () => ({ success: true, url: 'http://127.0.0.1:5000/media/test' }),
+  }) });
+  try {
+    await tick(); await tick();
+    page.render();
+    const { stageRef, videoRef, onToggleFullscreen } = playerControls(page).props;
+    const calls = [];
+    videoRef.current.webkitEnterFullscreen = () => { calls.push('video'); };
+    stageRef.current = { closest: () => null, webkitRequestFullscreen: () => { calls.push('webkit'); } };
+    const enterStage = onToggleFullscreen();
+    assert.deepEqual(calls, ['webkit']);
+    await enterStage;
+    stageRef.current.requestFullscreen = async () => { calls.push('standard'); throw new Error('rejected'); };
+    const rejected = onToggleFullscreen();
+    assert.deepEqual(calls, ['webkit', 'standard']);
+    await rejected;
+    assert.deepEqual(calls, ['webkit', 'standard']);
+    delete stageRef.current.requestFullscreen;
+    delete stageRef.current.webkitRequestFullscreen;
+    const enterVideo = onToggleFullscreen();
+    assert.deepEqual(calls, ['webkit', 'standard', 'video']);
+    await enterVideo;
+  } finally { page.unmount(); }
+});
 
 test('a retained player syncs auto-delete and danmaku controls from a settings save', async () => {
   const api = playerApi();

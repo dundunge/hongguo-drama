@@ -931,10 +931,11 @@ async function fetchPlayUrlSingle(vid, sid, options = {}) {
     const sdkBatchVids = Array.isArray(options.sdkBatchVids) ? options.sdkBatchVids : undefined;
     const sdkFresh = options.sdkFresh === true;
     const sourceOrder = playbackSourceOrder.getSourceOrder();
-    const cacheKey = `play:${sid || ''}:${vid}${quality === 'auto' ? '' : `:${quality}`}${contentType === '1004' ? '' : `:type-${contentType}`}${skipWeb ? ':fallback' : ''}${allowLowerQuality ? ':lower-quality' : ''}:order-${sourceOrder.join('-')}`;
+    const playbackFilter = options.playbackFilter;
+    const cacheKey = `play:${sid || ''}:${vid}${quality === 'auto' ? '' : `:${quality}`}${contentType === '1004' ? '' : `:type-${contentType}`}${skipWeb ? ':fallback' : ''}${allowLowerQuality ? ':lower-quality' : ''}:order-${sourceOrder.join('-')}${playbackFilter ? `:${playbackFilter.cacheKey}` : ''}`;
     const result = await cachedRequest(cacheKey, 30000, signal => fetchPlayUrlFresh(
       vid, sid, skipWeb, signal, quality, allowLowerQuality, contentType,
-      options.sdkPriority === true, sdkBatchVids, sdkFresh,
+      options.sdkPriority === true, sdkBatchVids, sdkFresh, playbackFilter,
     ), options);
     throwIfAborted(options.signal);
     // Last-resort web recovery must not replace App priority during the penalty window.
@@ -994,6 +995,7 @@ function classifySourceFailure(source, error) {
   if (code === 'QUALITY_UNAVAILABLE') return { source, code, message: ['720p', '1080p'].includes(error?.quality)
     ? `本集暂无尺寸可确认且满足 ${error.quality} 的 H.264/HEVC 片源，未降级` : '未取得满足所选清晰度的片源，未降级' };
   if (code === 'NO_COMPATIBLE_SOURCE') return { source, code, message: '本集暂未提供兼容的 H.264/HEVC 片源' };
+  if (code === 'UNSUPPORTED_CODEC') return { source, code, message: '本集仅返回 iPad 无法播放的候选，其中包含 ByteVC2' };
   if (code === 'BUSINESS_REJECTED') return { source, code, message: '接口暂时拒绝本次请求' };
   if (code === 'MISSING_MODEL' || /未返回目录数据/.test(message)) return { source, code: 'MISSING_MODEL', message: '接口未返回本集片源模型' };
   if (code === 'INVALID_RESPONSE' || /空响应|有效数据|目录数据不完整|JSON/.test(message)) return { source, code: 'INVALID_RESPONSE', message: '片源数据无法解析' };
@@ -1016,23 +1018,29 @@ function unavailableSources(sources, quality = 'auto') {
 }
 
 async function fetchPlayUrlFresh(vid, sid, skipWeb = false, signal, quality = 'auto', allowLowerQuality = false,
-  contentType = '1004', sdkPriority = false, sdkBatchVids = undefined, sdkFresh = false) {
+  contentType = '1004', sdkPriority = false, sdkBatchVids = undefined, sdkFresh = false, playbackFilter) {
   throwIfAborted(signal);
   const sources = [];
   const requestedOrder = playbackSourceOrder.getSourceOrder();
-  let order = skipWeb
+  let order = skipWeb && !playbackFilter
     ? [...requestedOrder.filter(item => item !== 'web'), 'web']
     : requestedOrder;
-  if (quality !== 'auto' && allowLowerQuality && order.includes('web')) {
+  if (!playbackFilter && quality !== 'auto' && allowLowerQuality && order.includes('web')) {
     order = [...order.filter(item => item !== 'web'), 'web'];
   }
+  const select = (provider, result) => {
+    if (!result?.url || !playbackFilter) return result;
+    try { return playbackFilter.select(result); }
+    catch (error) { sources.push(sourceFailure(provider, error)); return null; }
+  };
 
   const fetchApp = async (attemptSignal) => {
     try {
-      return await require('./app-source').fetchAppPlayUrl(String(vid), {
+      const result = select('app', await require('./app-source').fetchAppPlayUrl(String(vid), {
         quality, allowLowerQuality, allowV8: true, allowSdk: false,
-        sdkPriority, contentType, signal: attemptSignal,
-      });
+        sdkPriority, contentType, signal: attemptSignal, isPlayableCodec: playbackFilter?.isPlayableCodec,
+      }));
+      if (!playbackFilter || result?.url) return result;
     } catch (error) {
       throwIfAborted(signal);
       if (error.code === 'ERR_CANCELED') throw error;
@@ -1049,7 +1057,7 @@ async function fetchPlayUrlFresh(vid, sid, skipWeb = false, signal, quality = 'a
       throwIfAborted(signal);
       const item = j?.data?.[vid] || {};
       const [url, spadeA, codec] = parseModelVideo(item.video_model);
-      if (url) return { url, spadeA, codec, source: 'api', vid: String(vid), userAgent: UA };
+      if (url) return select('api', { url, spadeA, codec, source: 'api', vid: String(vid), userAgent: UA });
       sources.push(sourceFailure('api'));
     } catch (e) {
       throwIfAborted(signal);
@@ -1079,7 +1087,8 @@ async function fetchPlayUrlFresh(vid, sid, skipWeb = false, signal, quality = 'a
             contentType, sdkBatchVids, sdkFresh, signal: attemptSignal,
           });
           throwIfAborted(signal);
-          return result;
+          const selected = select('sdk', result);
+          if (!playbackFilter || selected?.url) return selected;
         } catch (error) {
           throwIfAborted(signal);
           if (error.code === 'ERR_CANCELED' && !attemptSignal.aborted) throw error;
@@ -1092,21 +1101,27 @@ async function fetchPlayUrlFresh(vid, sid, skipWeb = false, signal, quality = 'a
         }
         const web = await fetchPlayUrlFromWeb(vid, sid, error => sources.push(sourceFailure('web', error)), attemptSignal);
         throwIfAborted(signal);
-        if (web?.url) return web;
+        const selected = select('web', web);
+        if (selected?.url) return selected;
       } else if (provider === 'openhongguo') {
         try {
           const result = await require('./openhongguo-source').fetchPlayUrlSingle(String(vid), {
-            quality, allowLowerQuality, signal: attemptSignal,
+            quality, allowLowerQuality, signal: attemptSignal, filterStreams: playbackFilter?.filterStreams,
           });
           throwIfAborted(signal);
-          if (result?.url) return result;
-          sources.push(sourceFailure('openhongguo'));
+          const selected = select('openhongguo', result);
+          if (selected?.url) return selected;
+          if (!result?.url) sources.push(sourceFailure('openhongguo'));
         } catch (error) {
           throwIfAborted(signal);
           if (error.code === 'ERR_CANCELED' && !attemptSignal.aborted) throw error;
           sources.push(sourceFailure('openhongguo', attemptSignal.aborted ? abortError(attemptSignal) : error));
         }
       }
+    } catch (error) {
+      throwIfAborted(signal);
+      if (!playbackFilter || !attemptSignal.aborted) throw error;
+      sources.push(sourceFailure(provider, abortError(attemptSignal)));
     } finally {
       budget.dispose();
     }

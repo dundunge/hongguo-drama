@@ -15,7 +15,9 @@ const Icon = ({ children }) => <svg width="18" height="18" viewBox="0 0 24 24" f
 
 export default function PlayerControls({ danmaku, enhancement, shortcuts = DEFAULT_SHORTCUTS, onToggleFullscreen, videoRef, stageRef, source, available, floating = false, onToggleFloating, continuing = false, autoContinue = false, rate, onRateChange, onError, pictureMode = 'fit', onPictureModeChange, portrait = false, windowFill = false, onWindowFill, seriesTitle = '', episodes = [], currentIndex, onEpisodeChange, onlineQuality = 'auto', supportsOnlineQuality = false, onQualityChange, onOpenSettings, episodesOpen = false, onOpenEpisodes, onOpenDownloads, cacheNext = false, autoNext = false, autoDelete = false, playbackSettingsBusy = false, onToggleCacheNext, onToggleAutoNext, onToggleAutoDelete, onControlsHiddenChange, decoderMode = 'auto', onDecoderChange, decoderBusy = false }) {
   useLanguage();
-  const mobile = window.electronAPI?.platform === 'android';
+  const platform = window.electronAPI?.platform;
+  const ios = platform === 'ios';
+  const mobile = platform === 'android' || ios;
   const controlsIdleMs = 1000;
   const [media, setMedia] = useState({ paused: true, ended: false, time: 0, duration: 0, muted: false, volume: 1 });
   const [fullscreen, setFullscreen] = useState(false);
@@ -193,11 +195,24 @@ export default function PlayerControls({ danmaku, enhancement, shortcuts = DEFAU
 
   useEffect(() => {
     const stageDocument = stageRef.current?.ownerDocument || document;
-    const sync = () => setFullscreen(stageDocument.fullscreenElement === stageRef.current);
+    const video = videoRef.current;
+    let videoFullscreen = video?.webkitDisplayingFullscreen === true;
+    const sync = () => setFullscreen(videoFullscreen || !!stageRef.current
+      && (stageDocument.fullscreenElement || stageDocument.webkitFullscreenElement) === stageRef.current);
+    const begin = () => { videoFullscreen = true; sync(); };
+    const end = () => { videoFullscreen = false; sync(); };
     stageDocument.addEventListener('fullscreenchange', sync);
+    stageDocument.addEventListener('webkitfullscreenchange', sync);
+    video?.addEventListener('webkitbeginfullscreen', begin);
+    video?.addEventListener('webkitendfullscreen', end);
     sync();
-    return () => stageDocument.removeEventListener('fullscreenchange', sync);
-  }, [floating, stageRef]);
+    return () => {
+      stageDocument.removeEventListener('fullscreenchange', sync);
+      stageDocument.removeEventListener('webkitfullscreenchange', sync);
+      video?.removeEventListener('webkitbeginfullscreen', begin);
+      video?.removeEventListener('webkitendfullscreen', end);
+    };
+  }, [floating, stageRef, videoRef, source, available]);
 
   useEffect(() => {
     if (!expanded) return;
@@ -371,7 +386,7 @@ export default function PlayerControls({ danmaku, enhancement, shortcuts = DEFAU
           <button type="button" data-player-control aria-label={t(media.muted ? '取消静音' : '静音')} onClick={() => { const video = videoRef.current; if (video) video.muted = !video.muted; }}>
             <Icon><path d="M11 5 6 9H3v6h3l5 4Z" />{media.muted ? <path d="m16 9 5 6m0-6-5 6" /> : <path d="M15 8a6 6 0 0 1 0 8m3-11a10 10 0 0 1 0 14" />}</Icon>
           </button>
-          <input type="range" aria-label={t("音量")} aria-valuetext={`${Math.round((media.muted ? 0 : media.volume) * 100)}%`} min="0" max="1" step="0.05" value={media.muted ? 0 : media.volume} onChange={changeVolume} />
+          {!ios && <input type="range" aria-label={t("音量")} aria-valuetext={`${Math.round((media.muted ? 0 : media.volume) * 100)}%`} min="0" max="1" step="0.05" value={media.muted ? 0 : media.volume} onChange={changeVolume} />}
         </div>
         {!mobile && !floating && !portrait && !fullscreen && <button type="button" data-player-control aria-label={t(windowFill ? '退出窗口全屏' : '窗口全屏')} title={t(windowFill ? '退出窗口全屏（Esc）' : '铺满当前窗口，保留弹幕')} aria-pressed={windowFill}
           onClick={() => onWindowFill(!windowFill)}>

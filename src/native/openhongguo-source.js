@@ -231,11 +231,13 @@ function createOpenhongguoSource({
     if (!playback || !Array.isArray(playback.streams) || !playback.streams.length) {
       throw Object.assign(new Error('openhongguo 未返回可播放片源'), { code: 'MISSING_MODEL' });
     }
+    const available = options.filterStreams ? { ...playback, streams: options.filterStreams(playback.streams
+      .filter(stream => stream && !stream.dash && [stream.url, stream.backup_url].some(isSafeHttpsMediaUrl))) } : playback;
     const contentKey = result.contentKey?.key || '';
     if (playback.protected && !/^[a-f0-9]{32}$/i.test(contentKey)) {
       throw Object.assign(new Error('openhongguo 未返回有效内容密钥'), { code: 'INVALID_RESPONSE' });
     }
-    const rows = selectStreams(playback, options.quality, options.allowLowerQuality === true);
+    const rows = selectStreams(available, options.quality, options.allowLowerQuality === true);
     const candidates = rows.flatMap(row => candidateFrom(row.stream, playback, contentKey || null, vid));
     if (!candidates.length) throw Object.assign(new Error('openhongguo 未返回有效视频地址'), { code: 'MISSING_MODEL' });
     return { ...candidates[0], candidates };

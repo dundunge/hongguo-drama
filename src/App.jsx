@@ -32,7 +32,7 @@ const MENU = [
 
 export default function App({ platformPages = {} }) {
   useLanguage();
-  const mobile = window.electronAPI.platform === 'android';
+  const mobile = window.electronAPI?.platform === 'android' || window.electronAPI?.platform === 'ios';
   const [moreOpen, setMoreOpen] = useState(false);
   const navigationHistory = useRef(['browse']);
   const backNavigation = useRef(false);

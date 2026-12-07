@@ -10,7 +10,7 @@ import { isSubmitKey, parseEpisodeRange } from './episodeRange';
 
 function HongguoDownload({ onNavigate, active = true }) {
   useLanguage();
-  const mobile = window.electronAPI.platform === 'android';
+  const mobile = window.electronAPI?.platform === 'android' || window.electronAPI?.platform === 'ios';
   const { sources: mediaSources, revision: sourceRevision } = useMediaSources();
   const [tab, setTab] = useState('search'); // 'search' | 'input'
   const [inputUrl, setInputUrl] = useState('');

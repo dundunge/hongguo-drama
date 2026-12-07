@@ -1,0 +1,142 @@
+# Hongguo Drama iPad: build an unsigned arm64 app, ad-hoc sign it for TrollStore and package the .ipa.
+name: iPad IPA (TrollStore)
+on:
+  workflow_dispatch:
+    inputs:
+      ipa_version:
+        description: Version label used in the .ipa file name (digits and dots only)
+        type: string
+        default: '8.5'
+  push:
+    paths:
+      - 'ios/**'
+      - 'preload.js'
+      - 'src/**'
+      - 'build/icon.png'
+      - 'package-lock.json'
+      - '.github/workflows/ios-ipa.yml'
+permissions:
+  contents: read
+concurrency:
+  group: ios-ipa-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  ipa:
+    runs-on: macos-15
+    timeout-minutes: 30
+    env:
+      VERSION: ${{ inputs.ipa_version || '8.5' }}
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+      APP: ios/build/DerivedData/Build/Products/Release-iphoneos/HongguoIPad.app
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate version label
+        run: |
+          if [[ ! "$VERSION" =~ ^[0-9]+(\.[0-9]+){0,3}$ ]]; then
+            echo "ipa_version must look like 8.5 or 8.5.1" >&2
+            exit 1
+          fi
+          echo "IPA_NAME=Hongguo-${VERSION}-ipad-trollstore.ipa" >> "$GITHUB_ENV"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            ios/package-lock.json
+      - name: Install dependencies
+        run: |
+          npm ci --no-audit --no-fund
+          npm --prefix ios ci --no-audit --no-fund
+      - name: Bundle web assets and run Node tests
+        run: |
+          node ios/bundle.cjs
+          npm --prefix ios test
+      - name: Swift core tests (parse + macabi typecheck + real run)
+        run: bash ios/scripts/test-swift-core.sh
+      - name: Generate app icon
+        run: bash ios/scripts/generate-appicon.sh
+      - name: Generate Xcode project
+        run: |
+          brew install xcodegen
+          xcodegen --version
+          (cd ios && xcodegen generate --spec project.yml)
+      - name: Build unsigned arm64 app
+        run: |
+          xcodebuild -version
+          xcodebuild -project ios/HongguoIPad.xcodeproj -scheme HongguoIPad -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' -arch arm64 -derivedDataPath ios/build/DerivedData \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build
+      - name: Ad-hoc sign and package
+        run: |
+          test -d "$APP"
+          codesign --force --sign - --entitlements ios/App/HongguoIPad.entitlements --timestamp=none "$APP"
+          codesign --verify --verbose=2 "$APP"
+          STAGE=ios/build/ipa-stage
+          rm -rf "$STAGE" "ios/build/$IPA_NAME" ios/build/SHA256SUMS.txt
+          mkdir -p "$STAGE/Payload"
+          ditto "$APP" "$STAGE/Payload/HongguoIPad.app"
+          (cd "$STAGE" && zip -qry -X "../$IPA_NAME" Payload)
+          (cd ios/build && shasum -a 256 "$IPA_NAME" > SHA256SUMS.txt)
+          cat ios/build/SHA256SUMS.txt
+      - name: Artifact gates
+        run: |
+          set -euo pipefail
+          IPA="ios/build/$IPA_NAME"
+          unzip -tq "$IPA"
+          LISTING="$(unzip -Z1 "$IPA")"
+          grep -qx 'Payload/HongguoIPad.app/HongguoIPad' <<< "$LISTING"
+          grep -qx 'Payload/HongguoIPad.app/web-assets/openhongguo.wasm' <<< "$LISTING"
+          STRAY="$(grep -v -e '^Payload/$' -e '^Payload/HongguoIPad\.app/' <<< "$LISTING" || true)"
+          if [[ -n "$STRAY" ]]; then echo "unexpected top-level entries: $STRAY" >&2; exit 1; fi
+          CHECK_DIR="$(mktemp -d)"
+          trap 'rm -rf "$CHECK_DIR"' EXIT
+          unzip -q "$IPA" -d "$CHECK_DIR"
+          PACKAGED_APP="$CHECK_DIR/Payload/HongguoIPad.app"
+          BIN="$PACKAGED_APP/HongguoIPad"
+          lipo -info "$BIN"
+          lipo "$BIN" -verify_arch arm64
+          BUILD="$(xcrun vtool -arch arm64 -show-build "$BIN")"
+          echo "$BUILD"
+          awk '$1 == "platform" { platform = ($2 == "IOS") } $1 == "minos" { minos = ($2 == "16.0") } END { exit !(platform && minos) }' <<< "$BUILD"
+          plutil -lint "$PACKAGED_APP/Info.plist"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$PACKAGED_APP/Info.plist")" = io.github.hongguo.ipad
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$PACKAGED_APP/Info.plist")" = 8.5.0
+          test "$(/usr/libexec/PlistBuddy -c 'Print :MinimumOSVersion' "$PACKAGED_APP/Info.plist")" = 16.0
+          test -s "$PACKAGED_APP/Assets.car"
+          for name in index.html app.js app.css boot.js wasm_exec.js openhongguo.wasm; do
+            test -s "$PACKAGED_APP/web-assets/$name" || { echo "missing or empty web-assets/$name" >&2; exit 1; }
+          done
+          codesign --verify --strict --verbose=2 "$PACKAGED_APP"
+          codesign -dv --entitlements :- "$PACKAGED_APP" > "$CHECK_DIR/entitlements.plist"
+          plutil -lint "$CHECK_DIR/entitlements.plist"
+          plutil -convert json -o - "$CHECK_DIR/entitlements.plist" | node -e '
+            const entitlements = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+            const id = "HGIPAD0001.io.github.hongguo.ipad";
+            const groups = entitlements["keychain-access-groups"];
+            if (entitlements["application-identifier"] !== id || !Array.isArray(groups) || !groups.includes(id)) {
+              throw new Error("unexpected application-identifier or keychain-access-groups");
+            }
+          '
+          {
+            echo "## 红果短剧 iPad（TrollStore）"
+            echo ""
+            echo "| 项目 | 值 |"
+            echo "| --- | --- |"
+            echo "| 文件 | \`$IPA_NAME\` |"
+            echo "| 大小 | $(du -h "$IPA" | cut -f1) |"
+            echo "| SHA-256 | \`$(cut -d' ' -f1 ios/build/SHA256SUMS.txt)\` |"
+            echo "| 架构 | $(lipo -archs "$BIN") |"
+            echo "| 最低系统 | iPadOS 16.0 |"
+            echo "| 提交 | \`${GITHUB_SHA}\` |"
+            echo ""
+            echo "下载 Artifacts 中的 .ipa，用巨魔（TrollStore）安装。"
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.IPA_NAME }}
+          path: |
+            ios/build/${{ env.IPA_NAME }}
+            ios/build/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 30

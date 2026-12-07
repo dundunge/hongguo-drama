@@ -1,0 +1,66 @@
+/* 红果短剧 iPad 版：在共享触控外壳（.platform-android）之上做大屏、安全区与横竖屏适配。
+   仅在 html.platform-ios 下生效，不影响桌面与安卓。 */
+html.platform-ios, html.platform-ios body { height: 100%; overscroll-behavior: none; -webkit-text-size-adjust: 100%; -webkit-tap-highlight-color: transparent; }
+html.platform-ios body { padding: 0; margin: 0; }
+html.platform-ios .app-layout { height: 100dvh; padding-left: env(safe-area-inset-left); padding-right: env(safe-area-inset-right); }
+html.platform-ios .window-toolbar { padding-top: max(8px, env(safe-area-inset-top)); }
+html.platform-ios .platform-android.player-focused:not(.player-controls-hidden) .window-toolbar { display: flex; }
+html.platform-ios .platform-android .mobile-back,
+html.platform-ios .platform-android.player-focused .mobile-back { display: inline-flex; }
+html.platform-ios .main-content { padding-bottom: max(24px, env(safe-area-inset-bottom)); -webkit-overflow-scrolling: touch; }
+html.platform-ios .mobile-navigation { padding-bottom: max(8px, env(safe-area-inset-bottom)); }
+html.platform-ios button, html.platform-ios .btn, html.platform-ios select, html.platform-ios summary { touch-action: manipulation; }
+html.platform-ios video { -webkit-touch-callout: none; }
+html.platform-ios .ipad-boot-error { padding: 32px; text-align: center; }
+
+/* 小屏 / Split View 窄栏：2–3 列海报 */
+html.platform-ios .platform-android .browse-grid, html.platform-ios .platform-android .poster-skeletons,
+html.platform-ios .platform-android .search-result-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+@media (min-width: 500px) {
+  html.platform-ios .platform-android .browse-grid, html.platform-ios .platform-android .poster-skeletons,
+  html.platform-ios .platform-android .search-result-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+
+/* iPad 全宽：4–6 列海报、居中阅读宽度、更大的触控目标 */
+@media (min-width: 768px) {
+  html.platform-ios .platform-android { font-size: 17px; }
+  html.platform-ios .platform-android .main-content { padding: 16px max(32px, env(safe-area-inset-right)) max(32px, env(safe-area-inset-bottom)) max(32px, env(safe-area-inset-left)); }
+  html.platform-ios .platform-android .browse-grid, html.platform-ios .platform-android .poster-skeletons,
+  html.platform-ios .platform-android .search-result-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 28px 20px; }
+  html.platform-ios .platform-android .browse-eps, html.platform-ios .platform-android .player-episodes { grid-template-columns: repeat(auto-fill, minmax(64px, 1fr)); }
+  html.platform-ios .platform-android .mobile-navigation { max-width: 720px; margin: 0 auto; width: 100%; border-radius: 20px 20px 0 0; }
+  html.platform-ios .platform-android .mobile-navigation button { min-height: 60px; font-size: 13px; }
+  html.platform-ios .platform-android .mobile-navigation button svg { width: 22px; height: 22px; }
+  html.platform-ios .platform-android .settings-container, html.platform-ios .platform-android .history-header,
+  html.platform-ios .platform-android .mobile-mine { max-width: 880px; margin-left: auto; margin-right: auto; }
+  html.platform-ios .platform-android .mobile-more { max-width: 560px; margin: 0 auto; }
+}
+@media (min-width: 1024px) {
+  html.platform-ios .platform-android .browse-grid, html.platform-ios .platform-android .poster-skeletons,
+  html.platform-ios .platform-android .search-result-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+}
+@media (min-width: 1240px) {
+  html.platform-ios .platform-android .browse-grid, html.platform-ios .platform-android .poster-skeletons,
+  html.platform-ios .platform-android .search-result-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+}
+
+/* 宽屏播放区：限制视频高度，给选集与详情留出空间；全屏时铺满并避开安全区 */
+@media (min-width: 768px) {
+  html.platform-ios .platform-android .player-stage { max-height: 72dvh; border-radius: 16px; overflow: hidden; }
+  html.platform-ios .platform-android .player-video { object-fit: contain; }
+}
+@media (min-width: 1024px) and (orientation: landscape) {
+  html.platform-ios .platform-android .player-stage { max-height: calc(100dvh - 200px); }
+}
+html.platform-ios .player-stage:fullscreen { max-height: none; border-radius: 0; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); background: #000; }
+html.platform-ios .player-stage:-webkit-full-screen { max-height: none; border-radius: 0; background: #000; }
+
+/* iPad 设置页 */
+html.platform-ios .ipad-source-order { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+html.platform-ios .ipad-source-order li { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 8px; align-items: center; padding: 12px; border-radius: 12px; background: var(--bg-inset); }
+html.platform-ios .ipad-source-order small { display: block; margin-top: 4px; color: var(--text-secondary); font-size: 13px; }
+html.platform-ios .ipad-mine { margin-bottom: 24px; }
+@media (min-width: 768px) {
+  html.platform-ios .ipad-mine .mobile-mine-links { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+}
+@media (prefers-reduced-motion: reduce) { html.platform-ios * { scroll-behavior: auto !important; } }
